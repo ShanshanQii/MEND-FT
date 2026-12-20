@@ -53,7 +53,8 @@ SUBROUTINE MENDIN(sSCE,sINI)
     character(len=200)  :: sRead2
     
     integer             :: ndays,nmons  
-    integer             :: nRow_skip,nVAR
+    integer             :: nRow_skip
+    real(8)             :: itw_values(8)
     CHARACTER(LEN=2)    :: str2
     character(len=8)    :: sDate 
     character(len=10)   :: sUnits,ststep
@@ -84,11 +85,9 @@ SUBROUTINE MENDIN(sSCE,sINI)
 
     character(len=20)   :: sfilename_ST(20), sfilename_STP_FT(20), sfilename_SM(20)
     character(len=20)   :: sfilename_type1(20), sfilename_type3(20), sfilename_pH(20)
-    character(len=20)   :: sfilename_Fdep(20), sfilename_Tdep(20)
     integer             :: ifdata_ST, nfile_ST, ifdata_STP_FT, nfile_STP_FT
-    integer             :: ifdata_Fdep, nfile_Fdep, ifdata_Tdep, nfile_Tdep    
-    character(len=10)   :: sUnits_ST, sUnits_STP_FT, sUnits_Fdep, sUnits_Tdep
-    character(len=10)   :: step_ST, step_STP_FT, step_Fdep, step_Tdep
+    character(len=10)   :: sUnits_ST, sUnits_STP_FT
+    character(len=10)   :: step_ST, step_STP_FT
 
     real(8)             :: vg_SWCres,vg_SWCsat,vg_alpha,vg_n, Ksat, Lambda!!van-Genuchten equation
     integer             :: ifdata_SM, nfile_SM
@@ -133,7 +132,7 @@ SUBROUTINE MENDIN(sSCE,sINI)
     character(len=10)   :: sUnits_NO3
     character(len=10)   :: step_NO3
     character(len=20)   :: sfilename_NH4(1), sfilename_NO3(1)
-    real(8)             :: ST_constant, SM_constant, NH4_constant, NO3_constant, Fdep_constant, Tdep_constant
+    real(8)             :: ST_constant, SM_constant, NH4_constant, NO3_constant
     real(8)             :: Input_type1_constant, Input_type3_constant
 
 
@@ -148,8 +147,6 @@ SUBROUTINE MENDIN(sSCE,sINI)
         ssDate_beg_all, ssDate_end_all, ssDate_beg_sim, ssDate_end_sim, &
         ifdata_ST, sUnits_ST, step_ST, nfile_ST, sfilename_ST, ST_constant, &
         ifdata_STP_FT, sUnits_STP_FT, step_STP_FT, nfile_STP_FT, sfilename_STP_FT, &
-        ifdata_Fdep, sUnits_Fdep, step_Fdep, nfile_Fdep, sfilename_Fdep, Fdep_constant, &
-        ifdata_Tdep, sUnits_Tdep, step_Tdep, nfile_Tdep, sfilename_Tdep, Tdep_constant, &
         vg_SWCres, vg_SWCsat, vg_alpha, vg_n, Ksat,Lambda,&
         ifdata_SM, sUnits_SM, step_SM, nfile_SM, sfilename_SM, SM_constant, &
         ifdata_type1, sUnits_type1, step_type1, nfile_type1, sfilename_type1, Input_type1_constant, &
@@ -527,7 +524,7 @@ SUBROUTINE MENDIN(sSCE,sINI)
         sINI%STP_FT = sINI%STP
     end if
 
-    !!Soil frost and thaw depth are generated internally from STP and SWC.
+    !!Soil frost and thaw depth are generated internally from STP_FT and SWC.
     sINI%Fdep = 0.d0
     sINI%Tdep = 0.d0
       
@@ -662,8 +659,9 @@ SUBROUTINE MENDIN(sSCE,sINI)
             do j=1,24 !!sINI%nHour
                 CALL sInt2Str(j,2,str2)
                 i = (k - 1)*24 + j
-                write(sINI%iFout_ITW_hour,'(A10,7f20.6)') &
-                    sDate//str2,sINI%SIN(i),sINI%STP(i),sINI%Fdep(i),sINI%Tdep(i),sINI%SWC(i),sINI%SWP(i),sINI%SpH(i),sINI%SIN3(i)
+                itw_values = [sINI%SIN(i), sINI%STP(i), sINI%Fdep(i), sINI%Tdep(i), &
+                              sINI%SWC(i), sINI%SWP(i), sINI%SpH(i), sINI%SIN3(i)]
+                write(sINI%iFout_ITW_hour,'(A10,*(ES20.11E3))') sDate//str2, itw_values
             end do
         end do
         close(sINI%iFout_ITW_hour)
@@ -674,20 +672,18 @@ SUBROUTINE MENDIN(sSCE,sINI)
     !    print*,">>>Inputs, Temperature, Water Content & Potential:"
     if(sINI%pid.eq.0) then
         nRow_skip = 2   !!skip the first 2 rows
-        nVAR = 6        !!sINI%SIN(i),sINI%STP(i),sINI%SWC(i),sINI%SWP(i),sINI%SpH(i),sINI%SIN3(i)
         sFile_inp = trim(sINI%dirout)//"ITW_hour.dat"
         sFile_out = trim(sINI%dirout)//"ITW_day.dat"
-        !        sOUT_ALL_tscale(sFile_inp,sFile_out,nRow_skip,nVAR, sINI%sDate_beg_all, sINI%sDate_beg_end,tstep,flag_avg)
-        CALL sOUT_ALL_tscale(sFile_inp, sFile_out, nRow_skip, nVAR, sINI%sDate_beg_all, sINI%sDate_end_all,1,1)
+        CALL sOUT_ALL_tscale(sFile_inp, sFile_out, nRow_skip, size(itw_values), sINI%sDate_beg_all, sINI%sDate_end_all,1,1)
         CALL system('gzip -f '//sFile_inp)
       
         sFile_inp = trim(sINI%dirout)//"ITW_day.dat"
         sFile_out = trim(sINI%dirout)//"ITW_mon.dat"
-        CALL sOUT_ALL_tscale(sFile_inp, sFile_out, nRow_skip, nVAR, sINI%sDate_beg_all, sINI%sDate_end_all,2,1)
+        CALL sOUT_ALL_tscale(sFile_inp, sFile_out, nRow_skip, size(itw_values), sINI%sDate_beg_all, sINI%sDate_end_all,2,1)
       
         sFile_inp = trim(sINI%dirout)//"ITW_day.dat"
         sFile_out = trim(sINI%dirout)//"ITW_year.dat"
-        CALL sOUT_ALL_tscale(sFile_inp, sFile_out, nRow_skip, nVAR, sINI%sDate_beg_all, sINI%sDate_end_all,4,1)
+        CALL sOUT_ALL_tscale(sFile_inp, sFile_out, nRow_skip, size(itw_values), sINI%sDate_beg_all, sINI%sDate_end_all,4,1)
     end if
     !!compute daily/monthly/yearly STP,SWP,SIN-----------------------------------------------------------END
       

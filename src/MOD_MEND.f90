@@ -896,9 +896,7 @@ CONTAINS
             years(i) = iyr
         end do
 
-        !! Preserve the existing thaw-season detection semantics exactly.
-        !! The thaw-start counter is cumulative within each year and is not reset
-        !! by an intervening negative-temperature day before it reaches seven.
+        !! Require seven consecutive nonnegative days after smoothing.
         ibeg = 1
         do while (ibeg .le. n)
             iend = ibeg
@@ -911,7 +909,11 @@ CONTAINS
             thaw_end = 0
             count = 0
             do i = ibeg, iend
-                if (STP_day(i) .ge. 0.d0) count = count + 1
+                if (STP_day(i) .ge. 0.d0) then
+                    count = count + 1
+                else
+                    count = 0
+                end if
                 if (count .eq. 7) then
                     thaw_start = i - 6
                     exit
@@ -926,7 +928,8 @@ CONTAINS
                     else
                         count = 0
                     end if
-                    if (count .eq. 7) then
+                    !! Recheck the rolling seven-day window until the 30-day minimum is met.
+                    if (count .ge. 7) then
                         candidate_end = i - 6
                         if (candidate_end - thaw_start .ge. 30) then
                             thaw_end = candidate_end
@@ -1294,6 +1297,11 @@ CONTAINS
         REAL(8) SpH_mean(const_nHourInYear)
         REAL(8) SIN3_mean(const_nHourInYear)
     
+        ! These run constants are needed before the first hourly subMEND_PAR call.
+        sPAR%fINP    = xx(4)
+        sPAR%rNleach = xx(42)
+        sPAR%bNup_VG = xx(43)
+
         SIN_mean = const_FillValue
         STP_mean = const_FillValue
         SFdep_mean = const_FillValue
@@ -1407,18 +1415,8 @@ CONTAINS
                     sINP%SWP = sINI%SWP(k)
                     sINP%pH  = sINI%SpH(k)
 
-                    !! wgs:beg:6/9/2020:
-                    !! sPAR%fINP is assigned in subMEND_PAR, and subMEND_PAR requires sINP%tmp, SWC, SWP, pH
-                    !! It does NOT matter: at the first time-step, i.e., first hour, sPAR%fINP = 0
-                    !! sPAR%fINP will NOT be assigned a value until CALL subMEND_PAR(xx, sPAR, sINI) at the end of the hour loop
-                    !! we can solve the problem by implementing CALL subMEND_PAR() here,
-                    !! However, we need to do the same thing for 'else !! POST-DATA PERIOD',
-                    !! which makes the code too complicated
-                    !! In conclusion, it's NOT worth doing this since the ERROR only affects the 1st time step
-!!                    CALL subMEND_PAR(xx, sPAR, sINI)   !!modify parameter values by soil temperature, water potential, pH
                     sINP%SIN = sINI%SIN(k)*sPAR%fINP
                     sINP%SIN3 = sINI%SIN3(k)
-                    !! wgs:end:6/9/2020:
                 
                     if(sINI%iKinetics.eq.10) then
                         sINI%fDOM = fracDOM(sINP%SWC, sINI%porosity)  !! DOM = DOMT * fDOM
@@ -1437,6 +1435,7 @@ CONTAINS
                     !                                                      sPAR%rNleach,sINI%soilDepth,1.d0)
                     sINI%fNO3_Leaching = fracNO3_Leaching(sINP%SWC,sINI%porosity,sINI%SWCFC,sINI%Ksat,sINI%Lambda,&
                         sPAR%rNleach,sINI%soilDepth,1.d0)
+                    if (sINI%iALT_type == 1 .and. sINP%tmp < 0.d0) sINI%fNO3_Leaching = 0.d0
                 
                     !!External INPUT: BEGIN
                     sOUT % CFLUX % POMadd(1) = sINP%SIN * sINI%SIN_frac(1) + sINI%SIN_other(1,1) + sINP%SIN3 * sINI%SIN3_frac(1)  !![mg POM/g soil/h], inputs to POM
@@ -1536,6 +1535,7 @@ CONTAINS
                     !                                                      sPAR%rNleach, sINI%soilDepth,1.d0)
                     sINI%fNO3_Leaching = fracNO3_Leaching(sINP%SWC,sINI%porosity,sINI%SWCFC,sINI%Ksat,sINI%Lambda,&
                         sPAR%rNleach, sINI%soilDepth,1.d0)
+                    if (sINI%iALT_type == 1 .and. sINP%tmp < 0.d0) sINI%fNO3_Leaching = 0.d0
                     !                sINP%SWC = sINI%SWC(j) + (iyr - iyr_end_all)*sINI%delta_SWC
                     !                sINP%SWC = sINI%SWC(j)*(sINI%delta_SWC**(iyr - iyr_end_all))
                     !                rRead(1) = (0.5d0 + 1d0/(1d0 + dexp(sINI%SWC_logis*(iyr - iyr_end_all))))
@@ -2246,7 +2246,7 @@ CONTAINS
             sOUT%MNFLUX%Denit(4)      = sPAR%VDenit(4) * sINP%CPOOL%ENZNm(6) * sOUT%MNPOOL%N2O/(sPAR%KsDenit(4) + sOUT%MNPOOL%N2O)
     
             !    sOUT%MNFLUX%Denitrif    = sPAR%Vdenit * sOUT % MNPOOL % NO3
-            phi = 1.D0 - fO2_scalar(sINI%sINP%SWC,sINI%porosity) !!higher SWC, lower fO2_scalar, higher phi
+            phi = 1.D0 - fO2_scalar(sINI%sINP%SWC,sINI%porosity,sINI%iALT_type) !!higher SWC, lower fO2_scalar, higher phi
             !!!    sOUT%MNFLUX%Denitrif    = sOUT%MNFLUX%Denitrif + sOUT%MNFLUX%Nitrif*phi    !!Nitrifier DeNitrification !!sINI%sINP%SWC/sINI%porosity
             sOUT % MNPOOL % NH4     = sOUT % MNPOOL % NH4 + sOUT%MNFLUX%NFix - sOUT%MNFLUX%Nitrif
             sOUT % MNPOOL % NO3     = sOUT % MNPOOL % NO3 + sOUT%MNFLUX%Nitrif * (1.d0 - phi ) - sOUT%MNFLUX%Denit(1)
@@ -2542,7 +2542,6 @@ CONTAINS
     
         !!sPARbase
         sPARbase%fRa        = xx(3)
-        sPARbase%fINP       = xx(4)
         sPARbase%VdPOM(1)   = xx(5)
         sPARbase%VdPOM(2)   = xx(5) !!xx(4)
         sPARbase%VdMOM      = xx(5) !!xx(5)
@@ -2608,8 +2607,6 @@ CONTAINS
         sPARbase%VNup_VG       = xx(39)  !! Vmax for Nitrogen uptake by VG: Vegetation
         sPARbase%KsNH4_VG     = xx(40) !!NH4
         sPARbase%KsNO3_VG     = xx(41) !!NO3
-        sPARbase%rNleach = xx(42) !!NO3
-        sPARbase%bNup_VG     = xx(43) !!
     
         sPARbase%wNUI      = xx(44)  !! exponent to compute nitrogen use index (NUI)
         sPAR%wNUI          = sPARbase%wNUI
@@ -2625,10 +2622,7 @@ CONTAINS
         sPARbase%ALTc      = xx(51)
 
         sPAR % frMB2POMO= sPARbase % frMB2POMO
-        sPAR % fINP     = sPARbase % fINP
         sPAR % Q10      = sPARbase % Q10
-        sPAR % rNleach  = sPARbase % rNleach
-        sPAR % bNup_VG = sPARbase%bNup_VG
         sPAR % fRa        = sPARbase%fRa
         sPAR % fpENZN   = sPARbase%fpENZN
 
@@ -2913,8 +2907,8 @@ CONTAINS
         sCase = "DENITRIF_NO2"
         tp_scalar = fTArh(sCase, tp, const_Tref)
         wp_scalar_opt   = fWFP_PieceWise(sCase,wfp)
+        if (sINI%iALT_type .ne. 0) tp_scalar = ALT_scalar
         sPAR % VDenit(2)   = sPARbase % VDenit(2)*tp_scalar*wp_scalar_opt
-        ! sPAR % VDenit(2)   = sPARbase % VDenit(2)*ALT_scalar*wp_scalar_opt
     
         sCase = "Km"
         tp_scalar = fTArh(sCase, tp, const_Tref)
@@ -2924,8 +2918,8 @@ CONTAINS
         sCase = "DENITRIF_NO"
         tp_scalar = fTArh(sCase, tp, const_Tref)
         wp_scalar_opt   = fWFP_PieceWise(sCase,wfp)
+        if (sINI%iALT_type .ne. 0) tp_scalar = ALT_scalar
         sPAR % VDenit(3)   = sPARbase % VDenit(3)*tp_scalar*wp_scalar_opt
-        ! sPAR % VDenit(3)   = sPARbase % VDenit(3)*ALT_scalar*wp_scalar_opt
     
         sCase = "Km"
         tp_scalar = fTArh(sCase, tp, const_Tref)
@@ -2935,6 +2929,7 @@ CONTAINS
         sCase = "DENITRIF_N2O"
         tp_scalar = fTArh(sCase, tp, const_Tref)
         wp_scalar_opt   = fWFP_PieceWise(sCase,wfp)
+        if (sINI%iALT_type .ne. 0) tp_scalar = ALT_scalar
         sPAR % VDenit(4)   = sPARbase % VDenit(4)*tp_scalar*wp_scalar_opt
     
         sCase = "Km"
@@ -3677,7 +3672,8 @@ CONTAINS
         return
     END !!function fO2_CONC
     !------------------------------------------------------------------
-    REAL(8) function fO2_scalar(SWC,Porosity)
+    REAL(8) function fO2_scalar(SWC,Porosity,iALT_type)
+        integer, optional, intent(in) :: iALT_type
         !!O2 saturation level in soil
         !!Davidson et al., 2012, GCB, 18: 371-384
         !!ARGUMENTS:
@@ -3691,8 +3687,11 @@ CONTAINS
         Ks_O2   = fO2_CONC(0.5D0*Porosity,Porosity)
         O2_CONC = fO2_CONC(SWC,Porosity)
     
-        !fO2_scalar = O2_CONC/(O2_CONC + Ks_O2)  !!20250219
-        fO2_scalar = max( O2_CONC/(O2_CONC + Ks_O2), 0.4d0)
+        fO2_scalar = O2_CONC/(O2_CONC + Ks_O2)
+        if (present(iALT_type)) then
+            if (iALT_type == 1) return
+        end if
+        fO2_scalar = max(fO2_scalar, 0.4d0)
         return
     END !!function fO2_scalar
 
